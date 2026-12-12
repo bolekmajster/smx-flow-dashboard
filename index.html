@@ -96,6 +96,27 @@
   if (!cfg.hlRng) cfg.hlRng = 0.06;
   if (!cfg._v24) { cfg.off.bm = true; cfg._v24 = 1; lsSet('smx.cfg', cfg); }
   function modOn(m) { return cfg.mods[m] !== false; }
+  var EDGE_HASH = '538a7c719896fc3f1b71ab6115726fa50be970c69271005e2ea183a00b8b0aa2';
+  function sha256Hex(str) {
+    if (!window.crypto || !window.crypto.subtle) return Promise.resolve('');
+    var buf = new TextEncoder().encode(str);
+    return window.crypto.subtle.digest('SHA-256', buf).then(function (h) {
+      return Array.prototype.map.call(new Uint8Array(h), function (b) { return b.toString(16).padStart(2, '0'); }).join('');
+    }).catch(function () { return ''; });
+  }
+  var edgeUnlocked = !!ls('smx.edge_key_ok', false);
+  function hasEdgeAccess() {
+    if (edgeUnlocked) return true;
+    try {
+      var h = String(location.hash || '');
+      var m = h.match(/(?:^|[&#])edge=([^&]+)/);
+      if (m && m[1]) {
+        // Sync fast path for legacy or direct check via async verifier
+        return edgeUnlocked;
+      }
+    } catch (e) {}
+    return false;
+  }
   if (!SYMS[cfg.sym]) cfg.sym = 'BTCUSDT';
   var liq = ls('smx.liq', []);
   var sigLog = ls('smx.siglog', []);
@@ -432,8 +453,11 @@
       var t = b.getAttribute('data-pin'), isPin = split && t === cfg.pinTab;
       b.className = 'smx-pin-btn' + (isPin ? ' on' : '');
     });
+    var allowSg = hasEdgeAccess();
     Array.prototype.forEach.call(root.querySelectorAll('.smx-pane'), function (p) {
-      var id = p.id.replace('pane-', ''), isMain = id === cfg.tab, isPin = split && id === cfg.pinTab;
+      var id = p.id.replace('pane-', '');
+      if (id === 'sg' && !allowSg) { p.className = 'smx-pane'; p.style.order = ''; return; }
+      var isMain = id === cfg.tab, isPin = split && id === cfg.pinTab;
       p.className = 'smx-pane' + ((isMain || isPin) ? ' show' : '') + (isPin ? ' is-pinned' : '');
       p.style.order = isMain ? '1' : (isPin ? '2' : '');
     });
@@ -523,9 +547,9 @@
   });
   vsum();
   function syncTabVis() {
-    var activeOn = true, pinOn = true;
+    var activeOn = true, pinOn = true, allowSg = hasEdgeAccess();
     Array.prototype.forEach.call(root.querySelectorAll('.smx-nav-row'), function (r) {
-      var t = r.getAttribute('data-row'), vis = !(t in DEFAULT_MODS) || modOn(t);
+      var t = r.getAttribute('data-row'), vis = t === 'sg' ? allowSg : (!(t in DEFAULT_MODS) || modOn(t));
       r.style.display = vis ? '' : 'none';
       if (t === cfg.tab && !vis) activeOn = false;
       if (t === cfg.pinTab && !vis) pinOn = false;
@@ -2453,9 +2477,12 @@
     k += kpi('Zgodność giełd', A.act >= 2 ? A.pos + '/' + A.act : '–', 'kupuje agresywnie', A.act >= 2 ? cls(A.pos * 2 - A.act) : 'smx-mut', 'Ile aktywnych giełd ma dodatni netto przepływ agresorów w oknie.');
     $('#smx-kpis').innerHTML = k;
     var SC = scenarios(A, tot), P = ranks(cfg.win), SG = edgeSignals(A, SC, tot, P, cfg.win);
+    var allowSg = hasEdgeAccess();
     var scnt = $('#smx-sig-cnt');
-    if (scnt) { scnt.textContent = SG.active ? String(SG.active) : ''; scnt.title = SG.active ? 'Aktywne sygnały Edge: ' + SG.active : ''; }
-    var bn = $('#smx-banner'); bn.style.display = ''; bn.innerHTML = '<span class="' + A.chc + '">●</span><span class="' + A.chc + '">' + A.chr + '</span><span class="smx-mut" style="margin-left:auto">Edge: ' + SG.active + '/6 · Scenariusze: A ' + SC.ca.m + '/' + SC.ca.a + ' · B ' + SC.cb.m + '/' + SC.cb.a + '</span>';
+    if (scnt) { scnt.textContent = (allowSg && SG.active) ? String(SG.active) : ''; scnt.title = (allowSg && SG.active) ? 'Aktywne sygnały Edge: ' + SG.active : ''; }
+    var bn = $('#smx-banner'); bn.style.display = '';
+    var edgePart = allowSg ? ('Edge: ' + SG.active + '/6 · ') : '';
+    bn.innerHTML = '<span class="' + A.chc + '">●</span><span class="' + A.chc + '">' + A.chr + '</span><span class="smx-mut" style="margin-left:auto">' + edgePart + 'Scenariusze: A ' + SC.ca.m + '/' + SC.ca.a + ' · B ' + SC.cb.m + '/' + SC.cb.a + '</span>';
 
     /* aktywna zakładka (+ przypięta w Split View) */
     var visTabs = [cfg.tab];
@@ -2470,7 +2497,7 @@
         return '<div class="smx-cp"><span>' + c.k + '</span>' + fbar(c.v, 1) + '<em class="' + (c.v == null ? 'smx-mut' : cls(c.v)) + '">' + (c.v == null ? '–' : (c.v > 0 ? '+' : '') + c.v.toFixed(2)) + '</em></div>';
       }).join('') + '</div>';
       setHTML($('#p-ov'), h); if (drawCharts) chart();
-    } else if (tab === 'sg') {
+    } else if (tab === 'sg' && hasEdgeAccess()) {
       if (!HLX.started) { HLX.started = true; startGlobal(); }
       var sumCls = SG.active ? 'smx-pos' : (SG.partial ? 'smx-neu' : 'smx-mut');
       var sumTxt = SG.active ? 'Aktywne sygnały Edge: ' + SG.active + ' z 6' + (SG.partial ? ' (częściowe: ' + SG.partial + ')' : '') : (SG.partial ? 'Brak pełnych sygnałów · częściowe: ' + SG.partial + ' z 6' : 'Brak aktywnych sygnałów Edge w tym oknie');
@@ -2685,6 +2712,35 @@
     getLog: function () { return sigLog; }, setLog: function (a) { sigLog = a; }, getState: function () { return sigState; }, setState: function (o) { sigState = o; },
     invHist: function () { HC = {}; BASEC = {}; }, getSnap: function () { return snapLog; }, setSnap: function (a) { snapLog = a; }, fillReturns: fillReturns, takeSnapshot: takeSnapshot, getWALL: function () { return WALL; }
   };
+  function checkEdgeHash() {
+    try {
+      var h = String(location.hash || '');
+      var m = h.match(/(?:^|[&#])edge=([^&]+)/);
+      if (!m || !m[1]) return Promise.resolve(false);
+      var rawVal = decodeURIComponent(m[1]);
+      return sha256Hex(rawVal).then(function (hx) {
+        if (hx && hx === EDGE_HASH) {
+          edgeUnlocked = true;
+          lsSet('smx.edge_key_ok', true);
+          // Clear token from URL hash after unlocking so it doesn't sit in browser history/address bar
+          try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {}
+          syncTabVis();
+          draw(true);
+          return true;
+        }
+        return false;
+      });
+    } catch (e) { return Promise.resolve(false); }
+  }
+  window.addEventListener('hashchange', function () { checkEdgeHash(); });
+  window.__smxLockEdge = function () {
+    edgeUnlocked = false;
+    try { localStorage.removeItem('smx.edge_key_ok'); } catch (e) {}
+    if (cfg.tab === 'sg') cfg.tab = 'ov';
+    if (cfg.pinTab === 'sg') cfg.pinTab = null;
+    saveCfg(); syncTabVis(); markTab(); draw(true);
+  };
+  checkEdgeHash().then(function () { syncTabVis(); });
   start();
 })();
 </script>
